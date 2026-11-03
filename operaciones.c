@@ -53,12 +53,13 @@ int32_t leerMemoria32(char memoria[MEMORIA], int dir, int ver, int mod){
                ((unsigned char)memoria[dir + 2] << 8) |
                ((unsigned char)memoria[dir + 3]);
     }
-    else{/*
+    else{
         int32_t dato = 0;
         for (int i = 0; i < mod; i++){
-            dato |= (unsigned char)memoria[dir + i] << (mod - i - 1) * 8;
-        }
-        return dato;*/
+            dato |= (unsigned char)memoria[dir + i] << ((mod - i - 1) * 8);
+            }
+        return dato;
+            /*
         uint32_t datoSinSigno = 0;
         for (int i = 0; i < mod; i++){
             datoSinSigno = (datoSinSigno << 8) | (unsigned char)memoria[dir + i];
@@ -66,9 +67,10 @@ int32_t leerMemoria32(char memoria[MEMORIA], int dir, int ver, int mod){
         if (mod > 0 && mod < 4){
             int bitsLeidos = mod * 8;
             if (datoSinSigno & (1u << (bitsLeidos - 1)))
-                datoSinSigno |= 0xFFFFFFFFu << bitsLeidos;   // se extiende el signo a 4 bytes
+            datoSinSigno |= 0xFFFFFFFFu << bitsLeidos;   // se extiende el signo a 4 bytes
         }
         return (int32_t)datoSinSigno;
+        */
     }
 }
 /*
@@ -95,7 +97,7 @@ void cargarLAR(int op, int registros[REGISTROS], short int tabla[8][2]){
     int offsetBase = base & 0xFFFF;
 
     if (segmento == 0 && id_reg >= 10 && id_reg <= 15) {
-        segmento = (registros[DS] >> 16) & 0xFFFF;
+       //segmento = (registros[DS] >> 16) & 0xFFFF;
     }
 
     int desplazamiento = (op >> 8) & 0xFFFF; // el offset codificado en la instruccion
@@ -671,13 +673,16 @@ void SYS(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGIST
     for (int k = 0; k < n; k++)
         escribirMemoria32(memoria, dir + k, cadena[k], ver, 1);
     escribirMemoria32(memoria, dir + n, '\0', ver, 1);
-    } else if (tiposys == 4){ //STRING WRITE
+    } 
+    else if (tiposys == 4){ //STRING WRITE
+        //printf("dsad");
         int dir = dirfis + offset;
         int i=0;
-        int limite = dir + tabla[segment][1];  
+        //int limite = dir + tabla[segment][1];  
         char c;
         c= leerMemoria32(memoria, dir, ver, 1);
-            while ( limite > dir && c != '\0'){
+        
+            while ( c != '\0'){
                 printf("%c", c);
                 dir++;
                 c= leerMemoria32(memoria, dir, ver, 1);
@@ -725,7 +730,7 @@ void MOV(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGIST
             registros[MAR] = ( (op1 >> 5) & 0x7) << 16;
             registros[MAR] |= tabla[registros[LAR] >> 16][0] + (registros[LAR] & 0xFFFF);
             if (validoDirFisica(op1, registros, tabla)){
-                escribirMemoria32(memoria, registros[MAR] & 0xFFFF, valor_fuente, ver, (op1 >> 5) & 0x7); // simplificado a 1 byte o según corresponda
+                escribirMemoria32(memoria, registros[MAR] & 0xFFFF, valor_fuente, ver, ((op1 >> 5) & 0x7)); // simplificado a 1 byte o según corresponda
             }
             else{
                 printf("FALLO DE SEGMENTO");
