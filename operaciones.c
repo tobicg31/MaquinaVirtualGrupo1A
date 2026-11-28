@@ -396,7 +396,7 @@ void PUSH(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGIS
         }
         else{ // segundo op inmediato
             registros[SP]-=4;
-            escribirMemoria32(memoria, dirFis ,(int) (short int) op1&0xFFFFFF, ver, 4);
+            escribirMemoria32(memoria, dirFis ,(int) (short int) (op1&0xFFFFFF), ver, 4);
         }
     }
 }
@@ -440,8 +440,9 @@ void POP(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGIST
     }
 }
 void CALL(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGISTROS], short int tabla[8][2], int IPant, char *nomRegistro[32], int ver,int *enter, char *archivo_vmi){
-    int opIP = 1<<24; //operando de ip
+    int opIP = 1<<24;
     PUSH(opIP, op2, flag, memoria, registros, tabla, IPant, nomRegistro, ver,enter,archivo_vmi);
+    if (registros[IP] == -1) return;
     JMP(op1,op2,flag,memoria,registros,tabla,IPant,nomRegistro,ver,enter,archivo_vmi);
 }
 void RET(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGISTROS], short int tabla[8][2], int IPant, char *nomRegistro[32], int ver,int *enter, char *archivo_vmi){
@@ -475,11 +476,16 @@ void hacebreakpoint(char memoria[MEMORIA], int registros[REGISTROS], short int t
     }
     const char ident[5] = {'V','M','I','2','6'};
     short int version = 1;
-    short int tamMemoriaKiB= htons(16);
+    short int max_byte = 0;
+    for (int i = 0; i < 8; i++) {
+        if (tabla[i][0] != -1 && (tabla[i][0] + tabla[i][1]) > max_byte) {
+            max_byte = tabla[i][0] + tabla[i][1];
+        }
+    }
+    short int kib_reales = (max_byte > 0) ? ((max_byte + 1023) / 1024) : 16;
+    short int tamMemoriaKiB = htons(kib_reales);
     fwrite(ident, 1, 5, f);
-
     fwrite(&version, 1, 1, f);
-
     fwrite(&tamMemoriaKiB, 2, 1, f);
     for (int i = 0; i < 32; i++) {
         int reg = htonl(registros[i]);
@@ -491,7 +497,7 @@ void hacebreakpoint(char memoria[MEMORIA], int registros[REGISTROS], short int t
         fwrite(&base, 2, 1, f);
         fwrite(&size, 2, 1, f);
     }
-    fwrite(memoria, 1, tamMemoriaKiB * 1024, f);
+    fwrite(memoria, 1, kib_reales * 1024, f);
     fclose(f);
 }
 void SYS(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGISTROS], short int tabla[8][2], int IPant, char *nomRegistro[32], int ver,int *enter, char *archivo_vmi){
@@ -674,20 +680,27 @@ void SYS(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGIST
         escribirMemoria32(memoria, dir + k, cadena[k], ver, 1);
     escribirMemoria32(memoria, dir + n, '\0', ver, 1);
     } 
-    else if (tiposys == 4){ //STRING WRITE
-        //printf("dsad");
+    else if (tiposys == 4) { // STRING WRITE
         int dir = dirfis + offset;
-        int i=0;
-        //int limite = dir + tabla[segment][1];  
-        char c;
-        c= leerMemoria32(memoria, dir, ver, 1);
-        
-            while ( c != '\0'){
-                printf("%c", c);
-                dir++;
-                c= leerMemoria32(memoria, dir, ver, 1);
-            }fflush(stdout);
+        int limite = dirfis + tabla[segment][1];
+        if (dir >= limite) {
+            printf("FALLO DE SEGMENTO");
+            registros[IP] = -1;
+            return;
         }
+        char c = leerMemoria32(memoria, dir, ver, 1);
+        while (c != '\0') {
+            printf("%c", c);
+            dir++;
+            if (dir >= limite) {
+                printf("FALLO DE SEGMENTO");
+                registros[IP] = -1;
+                return;
+            }
+            c = leerMemoria32(memoria, dir, ver, 1);
+        }
+        fflush(stdout);
+    }
        
 }
 void MOV(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGISTROS], short int tabla[8][2], int IPant, char *nomRegistro[32], int ver,int *enter, char *archivo_vmi){
@@ -926,7 +939,7 @@ void MUL(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGIST
         valor_fuente = leerRegistro(registros, op2 & 0x7F, ver);
     }
     else{ // Inmediato
-        valor_fuente = (int) (short int) op2 & 0xFFFFFF;
+        valor_fuente = (int) (short int)( op2 & 0xFFFFFF);
     }
 
     // 2. Guardar en el destino (op1)
@@ -998,7 +1011,7 @@ void DIV(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGIST
         valor_fuente = leerRegistro(registros, op2 & 0x7F, ver);
     }
     else{ // Inmediato
-        valor_fuente =(int) (short int) op2 & 0xFFFFFF;
+        valor_fuente =(int) (short int) (op2 & 0xFFFFFF);
     } // nos habia faltado esta llave que cierra no lo puedo creer
 
     if (valor_fuente == 0){
@@ -1130,7 +1143,7 @@ void AND(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGIST
                 registros[MBR] = leerMemoria32(memoria, registros[MAR] & 0xFFFF, ver, (op1 >> 5) & 0x7); // esto nos fallaba en el ultimo punto lpm
                 int dirOpA = registros[MAR] & 0xFFFF;
                 if (op2 >> 24 == 3){ // segundo op de memoria
-                    if (tabla[(registros[op1 & 0x1F]) >> 16][0] != -1){                                     // pregunto si el codigo de segmento es valido
+                    if (tabla[(registros[op2 & 0x1F]) >> 16][0] != -1){                                     // pregunto si el codigo de segmento es valido
                         cargarLAR(op2, registros, tabla); // guardo la dir logica
                         // en la parte del MAR cuantos bytes:
                         registros[MAR] = ( (op2 >> 5) & 0x7) << 16; // creo q son 4 bytes porq leemos numeros(?)
@@ -1225,7 +1238,7 @@ void OR(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGISTR
                 int dirOpA = registros[MAR] & 0xFFFF;
                 if (op2 >> 24 == 3){ // segundo op de memoria
 
-                    if (tabla[(registros[op1 & 0x1F]) >> 16][0] != -1){   // pregunto si el codigo de segmento es valido
+                    if (tabla[(registros[op2 & 0x1F]) >> 16][0] != -1){   // pregunto si el codigo de segmento es valido
                         cargarLAR(op2, registros, tabla); // guardo la dir logica
                         // en la parte del MAR cuantos bytes:
                         registros[MAR] = ( (op2 >> 5) & 0x7) << 16; // creo q son 4 bytes porq leemos numeros(?)
@@ -1323,7 +1336,7 @@ void XOR(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGIST
                 int dirOpA = registros[MAR] & 0xFFFF;
                 if (op2 >> 24 == 3){ // segundo op de memoria
 
-                    if (tabla[(registros[op1 & 0x1F]) >> 16][0] != -1){                                     // pregunto si el codigo de segmento es valido
+                    if (tabla[(registros[op2 & 0x1F]) >> 16][0] != -1){                                     // pregunto si el codigo de segmento es valido
                         cargarLAR(op2, registros, tabla); // guardo la dir logica
                         // en la parte del MAR cuantos bytes:
                         registros[MAR] = ( (op2 >> 5) & 0x7) << 16; // creo q son 4 bytes porq leemos numeros(?)
@@ -1438,7 +1451,7 @@ void SHL(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGIST
                     // clonconsigno|=registros[MBR];
                     // clonsinsigno|=(unsigned int)registros[MBR];
 
-                    if (tabla[(registros[op1 & 0x1F]) >> 16][0] != -1){// pregunto si el codigo de segmento es valido
+                    if (tabla[(registros[op2 & 0x1F]) >> 16][0] != -1){// pregunto si el codigo de segmento es valido
                         cargarLAR(op2, registros, tabla); // guardo la dir logica
                         // en la parte del MAR cuantos bytes:
                         registros[MAR] = ( (op2 >> 5) & 0x7) << 16; // creo q son 4 bytes porq leemos numeros(?)
@@ -1555,109 +1568,38 @@ void SHL(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGIST
             return;
         }
     }
-    else{ // primer op de registro
-        clonconsigno = registros[op1 & 0X1F];
-        clonsinsigno = (unsigned int)registros[op1 & 0X1F];
+    else { // primer op de registro
+        int sub = (ver == 1) ? 0 : ((op1 >> 5) & 0x3);
+        int bits = (sub == 1 || sub == 2) ? 8 : (sub == 3 ? 16 : 32);
+        uint32_t mask = (bits == 32) ? 0xFFFFFFFFu : ((1u << bits) - 1u);
+        uint32_t signBit = 1u << (bits - 1);
 
-        if (op2 >> 24 == 3){ // segundo op de memoria
-            if (tabla[(registros[op1 & 0x1F]) >> 16][0] != -1){// pregunto si el codigo de segmento es valido
-                cargarLAR(op2, registros, tabla); // guardo la dir logica
-                // en la parte del MAR cuantos bytes:
-                registros[MAR] = ( (op2 >> 5) & 0x7) << 16; // creo q son 4 bytes porq leemos numeros(?)
-                // traducir a dir fisica, guardarla en la parte baja del MBR, reviso si no se cae del segmento:
-                registros[MAR] |= tabla[registros[LAR] >> 16][0] + (registros[LAR] & 0xFFFF);
-                if (validoDirFisica(op2, registros, tabla)){
-                    // guardar en el MBR el valor:
-                    registros[MBR] = leerMemoria32(memoria, registros[MAR] & 0xFFFF, ver, (op2 >> 5) & 0x7);
-                    direfisopb = registros[MAR] & 0xFFFF;
-
-                    // registros[op1 & 0x1F] (primer operando)
-
-                    for (i = 1; i <= registros[MBR]; i++){  // en cada iteracion pregunto por desbordamiento y Acarreo, ademas de irle haciendo el shift
-                        primerbit = leerRegistro(registros, op1 & 0x1F, ver) >> 31; // agarro el primer bit y me guardo su valor, si es uno y se hace shiftleft habre carreo
-                        escribirRegistro(registros, op1&0x7F, leerRegistro(registros, op1 & 0x1F, ver)<<1, ver);
-                        int bitAntes = (clonsinsigno >> 31) & 1;
-                        clonsinsigno <<= 1;
-                        clonconsigno <<= 1;
-                        int bitDespues = (clonsinsigno >> 31) & 1;
-
-                        if (bitAntes != bitDespues)
-                            desbordamiento = 1;
-                    }
-                    registros[CC] = 0; // limpio CC
-                    if ((clonsinsigno >> 32) != 0)
-                    {
-                        registros[CC] |= (uint32_t)1 << 29;
-                    }
-                    if (desbordamiento)
-                    {
-                        registros[CC] |= (uint32_t)1 << 28;
-                    }
-                    registros[CC] |= (uint32_t)(registros[op1 & 0x1F] < 0) << 31;  // NEGATIVO?
-                    registros[CC] |= (uint32_t)(registros[op1 & 0x1F] == 0) << 30; // CERO?
-                }
-                else{
-                    printf("FALLO DE SEGMENTO");
-                    registros[IP] = -1;
-                    return;
-                }
-            }
-            else{
-                printf("FALLO DE SEGMENTO");
-                registros[IP] = -1;
-                return;
-            }
+        int cantidad = 0;
+        if (op2 >> 24 == 3) {
+            int seg = (registros[op2 & 0x1F] >> 16) & 0xFFFF;
+            if (seg < 0 || seg >= 8 || tabla[seg][0] == -1) { printf("FALLO DE SEGMENTO"); registros[IP] = -1; return; }
+            cargarLAR(op2, registros, tabla);
+            registros[MAR] = (((op2 >> 5) & 0x7) << 16) | (tabla[registros[LAR] >> 16][0] + (registros[LAR] & 0xFFFF));
+            if (!validoDirFisica(op2, registros, tabla)) { printf("FALLO DE SEGMENTO"); registros[IP] = -1; return; }
+            registros[MBR] = leerMemoria32(memoria, registros[MAR] & 0xFFFF, ver, (op2 >> 5) & 0x7);
+            cantidad = registros[MBR];
+        } else if (op2 >> 24 == 1) {
+            cantidad = leerRegistro(registros, op2 & 0x7F, ver);
+        } else {
+            cantidad = (int)(short int)(op2 & 0xFFFF);
         }
-        else if (op2 >> 24 == 1){ // segundo op de registro
 
-            for (i = 1; i <= registros[op2 & 0x1F]; i++){// en cada iteracion pregunto por desbordamiento y Acarreo, ademas de irle haciendo el shift
-                primerbit = leerRegistro(registros, op1 & 0x1F, ver) >> 31; // agarro el primer bit y me guardo su valor, si es uno y se hace shiftleft habre carreo
-                escribirRegistro(registros, op1&0x7F, leerRegistro(registros, op1 & 0x1F, ver)<<1, ver);
-                int bitAntes = (clonsinsigno >> 31) & 1;
-                clonsinsigno <<= 1;
-                clonconsigno <<= 1;
-                int bitDespues = (clonsinsigno >> 31) & 1;
-
-                if (bitAntes != bitDespues)
-                    desbordamiento = 1;
-            }
-            registros[CC] = 0; // limpio CC
-            if ((clonsinsigno >> 32) != 0)
-            {
-                registros[CC] |= (uint32_t)1 << 29;
-            }
-            if (desbordamiento)
-            {
-                registros[CC] |= (uint32_t)1 << 28;
-            }
-            registros[CC] |= (uint32_t)(registros[op1 & 0x1F] < 0) << 31;  // NEGATIVO?
-            registros[CC] |= (uint32_t)(registros[op1 & 0x1F] == 0) << 30; // CERO?
+        uint32_t val = (uint32_t)leerRegistro(registros, op1 & 0x7F, ver) & mask;
+        int carry = 0;
+        for (i = 0; i < cantidad; i++) {
+            carry = (val & signBit) ? 1 : 0;
+            val = (val << 1) & mask;
         }
-        else{ // segundo op inmediato
+        escribirRegistro(registros, op1 & 0x7F, (int32_t)val, ver);
 
-            for (i = 1; i <= (op2 & 0xFFFFFF); i++){// en cada iteracion pregunto por desbordamiento y Acarreo, ademas de irle haciendo el shift
-                primerbit = leerRegistro(registros, op1 & 0x1F, ver) >> 31; // agarro el primer bit y me guardo su valor, si es uno y se hace shiftleft habre carreo
-                escribirRegistro(registros, op1&0x7F, leerRegistro(registros, op1 & 0x1F, ver)<<1, ver);
-                int bitAntes = (clonsinsigno >> 31) & 1;
-                clonsinsigno <<= 1;
-                clonconsigno <<= 1;
-                int bitDespues = (clonsinsigno >> 31) & 1;
-
-                if (bitAntes != bitDespues)
-                    desbordamiento = 1;
-            }
-            registros[CC] = 0; // limpio CC
-            if ((clonsinsigno >> 32) != 0)
-            {
-                registros[CC] |= (uint32_t)1 << 29;
-            }
-            if (desbordamiento)
-            {
-                registros[CC] |= (uint32_t)1 << 28;
-            }
-            registros[CC] |= (uint32_t)(registros[op1 & 0x1F] < 0) << 31;  // NEGATIVO?
-            registros[CC] |= (uint32_t)(registros[op1 & 0x1F] == 0) << 30; // CERO?
-        }
+        int32_t res_signo = (val & signBit) ? (int32_t)(val | ~mask) : (int32_t)val;
+        int overflow = (cantidad > 0 && (((val & signBit) ? 1 : 0) != carry)) ? 1 : 0;
+        cambiarCC(res_signo, carry, overflow, registros);
     }
 }
 
@@ -1681,7 +1623,7 @@ void SHR(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGIST
                 uint32_t valorDeA = registros[MBR];
                 if (op2 >> 24 == 3){ // segundo op de memoria
 
-                    if (tabla[(registros[op1 & 0x1F]) >> 16][0] != -1){// pregunto si el codigo de segmento es valido
+                    if (tabla[(registros[op2 & 0x1F]) >> 16][0] != -1){// pregunto si el codigo de segmento es valido
                         cargarLAR(op2, registros, tabla); // guardo la dir logica
                         // en la parte del MAR cuantos bytes:
                         registros[MAR] = ( (op2 >> 5) & 0x7) << 16; // creo q son 4 bytes porq leemos numeros(?)
@@ -1759,72 +1701,37 @@ void SHR(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGIST
             return;
         }
     }
-    else{ // primer op de registro
-        clonsinsigno = registros[op1 & 0X1F];
+    else { // primer op de registro
+        int sub = (ver == 1) ? 0 : ((op1 >> 5) & 0x3);
+        int bits = (sub == 1 || sub == 2) ? 8 : (sub == 3 ? 16 : 32);
+        uint32_t mask = (bits == 32) ? 0xFFFFFFFFu : ((1u << bits) - 1u);
+        uint32_t signBit = 1u << (bits - 1);
 
-        if (op2 >> 24 == 3){ // segundo op de memoria
-            if (tabla[(registros[op1 & 0x1F]) >> 16][0] != -1){// pregunto si el codigo de segmento es valido
-                cargarLAR(op2, registros, tabla); // guardo la dir logica
-                // en la parte del MAR cuantos bytes:
-                registros[MAR] = ( (op2 >> 5) & 0x7) << 16; // creo q son 4 bytes porq leemos numeros(?)
-                // traducir a dir fisica, guardarla en la parte baja del MBR, reviso si no se cae del segmento:
-                registros[MAR] |= tabla[registros[LAR] >> 16][0] + (registros[LAR] & 0xFFFF);
-                if (validoDirFisica(op2, registros, tabla)){
-                    // guardar en el MBR el valor:
-                    registros[MBR] = leerMemoria32(memoria, registros[MAR] & 0xFFFF, ver, (op2 >> 5) & 0x7);
-                    direfisopb = registros[MAR] & 0xFFFF;
-
-                    // registros[op1 & 0x1F] (primer operando)
-
-                    for (i = 1; i <= registros[MBR]; i++){ // en cada iteracion pregunto por desbordamiento y Acarreo, ademas de irle haciendo el shift
-                        escribirRegistro(registros, op1&0x7F, (uint32_t)leerRegistro(registros, op1 & 0x1F, ver)>>1, ver);
-                        clonsinsigno >>= 1;
-                    }
-                    registros[CC] = 0; // limpio CC
-                    if ((clonsinsigno & 0XFFFFFFFF) != 0){
-                        registros[CC] |= (uint32_t)1 << 29;
-                    }
-                    registros[CC] |= (uint32_t)(registros[op1 & 0x1F] < 0) << 31;  // NEGATIVO?
-                    registros[CC] |= (uint32_t)(registros[op1 & 0x1F] == 0) << 30; // CERO?
-                }
-                else{
-                    printf("FALLO DE SEGMENTO");
-                    registros[IP] = -1;
-                    return;
-                }
-            }
-            else{
-                printf("FALLO DE SEGMENTO");
-                registros[IP] = -1;
-                return;
-            }
+        int cantidad = 0;
+        if (op2 >> 24 == 3) {
+            int seg = (registros[op2 & 0x1F] >> 16) & 0xFFFF;
+            if (seg < 0 || seg >= 8 || tabla[seg][0] == -1) { printf("FALLO DE SEGMENTO"); registros[IP] = -1; return; }
+            cargarLAR(op2, registros, tabla);
+            registros[MAR] = (((op2 >> 5) & 0x7) << 16) | (tabla[registros[LAR] >> 16][0] + (registros[LAR] & 0xFFFF));
+            if (!validoDirFisica(op2, registros, tabla)) { printf("FALLO DE SEGMENTO"); registros[IP] = -1; return; }
+            registros[MBR] = leerMemoria32(memoria, registros[MAR] & 0xFFFF, ver, (op2 >> 5) & 0x7);
+            cantidad = registros[MBR];
+        } else if (op2 >> 24 == 1) {
+            cantidad = leerRegistro(registros, op2 & 0x7F, ver);
+        } else {
+            cantidad = (int)(short int)(op2 & 0xFFFF);
         }
-        else if (op2 >> 24 == 1){ // segundo op de registro
 
-            for (i = 1; i <= leerRegistro(registros, op2 & 0x7F, ver); i++){ // en cada iteracion pregunto por desbordamiento y Acarreo, ademas de irle haciendo el shift
-                escribirRegistro(registros, op1&0x7F, (uint32_t)leerRegistro(registros, op1 & 0x1F, ver)>>1, ver);
-                clonsinsigno >>= 1;
-            }
-            registros[CC] = 0; // limpio CC
-            if ((clonsinsigno & 0XFFFFFFFF) != 0){
-                registros[CC] |= (uint32_t)1 << 29;
-            }
-            registros[CC] |= (uint32_t)(registros[op1 & 0x1F] < 0) << 31;  // NEGATIVO?
-            registros[CC] |= (uint32_t)(registros[op1 & 0x1F] == 0) << 30; // CERO?
+        uint32_t val = (uint32_t)leerRegistro(registros, op1 & 0x7F, ver) & mask;
+        int carry = 0;
+        for (i = 0; i < cantidad; i++) {
+            carry = val & 1u;
+            val >>= 1;
         }
-        else{ // segundo op inmediato
+        escribirRegistro(registros, op1 & 0x7F, (int32_t)val, ver);
 
-            for (i = 1; i <= (op2 & 0xFFFFFF); i++){ // en cada iteracion pregunto por desbordamiento y Acarreo, ademas de irle haciendo el shift
-                escribirRegistro(registros, op1&0x7F, (uint32_t)leerRegistro(registros, op1 & 0x1F, ver)>>1, ver);
-                clonsinsigno >>= 1;
-            }
-            registros[CC] = 0; // limpio CC
-            if ((clonsinsigno & 0XFFFFFFFF) != 0){
-                registros[CC] |= (uint32_t)1 << 29;
-            }
-            registros[CC] |= (uint32_t)(registros[op1 & 0x1F] < 0) << 31;  // NEGATIVO?
-            registros[CC] |= (uint32_t)(registros[op1 & 0x1F] == 0) << 30; // CERO?
-        }
+        int32_t res_signo = (val & signBit) ? (int32_t)(val | ~mask) : (int32_t)val;
+        cambiarCC(res_signo, carry, 0, registros);
     }
 }
 void SAR(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGISTROS], short int tabla[8][2], int IPant, char *nomRegistro[32], int ver,int *enter, char *archivo_vmi){
@@ -1848,7 +1755,7 @@ void SAR(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGIST
                 int valorA = registros[MBR];
                 if (op2 >> 24 == 3){ // segundo op de memoria
 
-                    if (tabla[(registros[op1 & 0x1F]) >> 16][0] != -1){                                     // pregunto si el codigo de segmento es valido
+                    if (tabla[(registros[op2 & 0x1F]) >> 16][0] != -1){                                     // pregunto si el codigo de segmento es valido
                         cargarLAR(op2, registros, tabla); // guardo la dir logica
                         // en la parte del MAR cuantos bytes:
                         registros[MAR] = ( (op2 >> 5) & 0x7) << 16; // creo q son 4 bytes porq leemos numeros(?)
@@ -1928,80 +1835,38 @@ void SAR(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGIST
             return;
         }
     }
-    else{ // primer op de registro
-        clonsinsigno = registros[op1 & 0X1F];
-        bitdesigno = registros[op1 & 0X1F] >> 31;
+    else { // primer op de registro
+        int sub = (ver == 1) ? 0 : ((op1 >> 5) & 0x3);
+        int bits = (sub == 1 || sub == 2) ? 8 : (sub == 3 ? 16 : 32);
+        uint32_t mask = (bits == 32) ? 0xFFFFFFFFu : ((1u << bits) - 1u);
+        uint32_t signBit = 1u << (bits - 1);
 
-        if (op2 >> 24 == 3){ // segundo op de memoria
-            if (tabla[(registros[op1 & 0x1F]) >> 16][0] != -1){ // pregunto si el codigo de segmento es valido
-                cargarLAR(op2, registros, tabla); // guardo la dir logica
-                // en la parte del MAR cuantos bytes:
-                registros[MAR] = ( (op2 >> 5) & 0x7) << 16; // creo q son 4 bytes porq leemos numeros(?)
-                // traducir a dir fisica, guardarla en la parte baja del MBR, reviso si no se cae del segmento:
-                registros[MAR] |= tabla[registros[LAR] >> 16][0] + (registros[LAR] & 0xFFFF);
-                if (validoDirFisica(op2, registros, tabla)){
-                    // guardar en el MBR el valor:
-                    registros[MBR] = leerMemoria32(memoria, registros[MAR] & 0xFFFF, ver, (op1 >> 5) & 0x7);
-                    direfisopb = registros[MAR] & 0xFFFF;
-
-                    // registros[op1 & 0x1F] (primer operando)
-
-                    for (i = 1; i <= registros[MBR]; i++){ // en cada iteracion pregunto por desbordamiento y Acarreo, ademas de irle haciendo el shift
-                        
-                        escribirRegistro(registros, op1&0x7F, (uint32_t)leerRegistro(registros, op1 & 0x1F, ver)>>1, ver);
-                        uint32_t dest= (uint32_t)leerRegistro(registros, op1 & 0x7F, ver);
-                        escribirRegistro(registros, op1&0x7F, dest|= bitdesigno << 31, ver);
-                        clonsinsigno >>= 1;
-                    }
-                    registros[CC] = 0; // limpio CC
-                    if ((clonsinsigno & 0XFFFFFFFF) != 0){
-                        registros[CC] |= (uint32_t)1 << 29;
-                    }
-                    registros[CC] |= (uint32_t)(registros[op1 & 0x1F] < 0) << 31;  // NEGATIVO?
-                    registros[CC] |= (uint32_t)(registros[op1 & 0x1F] == 0) << 30; // CERO?
-                }
-                else{
-                    printf("FALLO DE SEGMENTO");
-                    registros[IP] = -1;
-                    return;
-                }
-            }
-            else{
-                printf("FALLO DE SEGMENTO");
-                registros[IP] = -1;
-                return;
-            }
+        int cantidad = 0;
+        if (op2 >> 24 == 3) {
+            int seg = (registros[op2 & 0x1F] >> 16) & 0xFFFF;
+            if (seg < 0 || seg >= 8 || tabla[seg][0] == -1) { printf("FALLO DE SEGMENTO"); registros[IP] = -1; return; }
+            cargarLAR(op2, registros, tabla);
+            registros[MAR] = (((op2 >> 5) & 0x7) << 16) | (tabla[registros[LAR] >> 16][0] + (registros[LAR] & 0xFFFF));
+            if (!validoDirFisica(op2, registros, tabla)) { printf("FALLO DE SEGMENTO"); registros[IP] = -1; return; }
+            registros[MBR] = leerMemoria32(memoria, registros[MAR] & 0xFFFF, ver, (op2 >> 5) & 0x7);
+            cantidad = registros[MBR];
+        } else if (op2 >> 24 == 1) {
+            cantidad = leerRegistro(registros, op2 & 0x7F, ver);
+        } else {
+            cantidad = (int)(short int)(op2 & 0xFFFF);
         }
-        else if (op2 >> 24 == 1){ // segundo op de registro
 
-            for (i = 1; i <= leerRegistro(registros, op2 & 0x7F, ver); i++){ // en cada iteracion pregunto por desbordamiento y Acarreo, ademas de irle haciendo el shift
-                escribirRegistro(registros, op1&0x7F, (uint32_t)leerRegistro(registros, op1 & 0x1F, ver)>>1, ver);
-                        uint32_t dest= (uint32_t)leerRegistro(registros, op1 & 0x7F, ver);
-                        escribirRegistro(registros, op1&0x7F, dest|= bitdesigno << 31, ver);
-                clonsinsigno >>= 1;
-            }
-            registros[CC] = 0; // limpio CC
-            if ((clonsinsigno & 0XFFFFFFFF) | 0){
-                registros[CC] |= (uint32_t)1 << 29;
-            }
-            registros[CC] |= (uint32_t)(registros[op1 & 0x1F] < 0) << 31;  // NEGATIVO?
-            registros[CC] |= (uint32_t)(registros[op1 & 0x1F] == 0) << 30; // CERO?
+        uint32_t val = (uint32_t)leerRegistro(registros, op1 & 0x7F, ver) & mask;
+        uint32_t signo = val & signBit;
+        int carry = 0;
+        for (i = 0; i < cantidad; i++) {
+            carry = val & 1u;
+            val = (val >> 1) | signo;
         }
-        else{ // segundo op inmediato
+        escribirRegistro(registros, op1 & 0x7F, (int32_t)val, ver);
 
-            for (i = 1; i <= (op2 & 0xFFFFFF); i++){ // en cada iteracion pregunto por desbordamiento y Acarreo, ademas de irle haciendo el shift
-                escribirRegistro(registros, op1&0x7F, (uint32_t)leerRegistro(registros, op1 & 0x1F, ver)>>1, ver);
-                uint32_t dest= (uint32_t)leerRegistro(registros, op1 & 0x7F, ver);
-                escribirRegistro(registros, op1&0x7F, dest|= bitdesigno << 31, ver);
-                clonsinsigno >>= 1;
-            }
-            registros[CC] = 0; // limpio CC
-            if ((clonsinsigno & 0XFFFFFFFF) != 0){
-                registros[CC] |= (uint32_t)1 << 29;
-            }
-            registros[CC] |= (uint32_t)(registros[op1 & 0x1F] < 0) << 31;  // NEGATIVO?
-            registros[CC] |= (uint32_t)(registros[op1 & 0x1F] == 0) << 30; // CERO?
-        }
+        int32_t res_signo = (val & signBit) ? (int32_t)(val | ~mask) : (int32_t)val;
+        cambiarCC(res_signo, carry, 0, registros);
     }
 }
 void LDL(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGISTROS], short int tabla[8][2], int IPant, char *nomRegistro[32], int ver,int *enter, char *archivo_vmi){
@@ -2010,13 +1875,19 @@ void LDL(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGIST
 
     // 1. Obtener fuente (op2)
     if (op2 >> 24 == 3){
-        cargarLAR(op2, registros, tabla);
-        registros[MAR] = (( (op2 >> 5) & 0x7) << 16) | (tabla[registros[LAR] >> 16][0] + (registros[LAR] & 0xFFFF));
-        if (validoDirFisica(op2, registros, tabla)){
-            valor_fuente = leerMemoria32(memoria, registros[MAR] & 0xFFFF, ver, (op2 >> 5) & 0x7);
-        }
-        else{
-            printf("FALLO DE SEGMENTO\n");
+        if (tabla[(registros[op2 & 0x1F]) >> 16][0] != -1){
+            cargarLAR(op2, registros, tabla);
+            registros[MAR] = (( (op2 >> 5) & 0x7) << 16) | (tabla[registros[LAR] >> 16][0] + (registros[LAR] & 0xFFFF));
+            if (validoDirFisica(op2, registros, tabla)){
+                valor_fuente = leerMemoria32(memoria, registros[MAR] & 0xFFFF, ver, (op2 >> 5) & 0x7);
+            }
+            else{
+                printf("FALLO DE SEGMENTO\n");
+                registros[IP] = -1;
+                return;
+            }
+        }else{
+            printf("FALLO DE SEGMENTO");
             registros[IP] = -1;
             return;
         }
@@ -2025,23 +1896,29 @@ void LDL(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGIST
         valor_fuente = leerRegistro(registros, op2 & 0x7F, ver);
     }
     else{
-        valor_fuente = (int) (short int)op2 & 0xFFFFFF;
+        valor_fuente = (int) (short int)(op2 & 0xFFFFFF);
     }
 
     // 2. Modificar destino (op1)
     if (op1 >> 24 == 3){
-        cargarLAR(op1, registros, tabla);
-        registros[MAR] = (( (op1 >> 5) & 0x7) << 16) | (tabla[registros[LAR] >> 16][0] + (registros[LAR] & 0xFFFF));
-        if (validoDirFisica(op1, registros, tabla)){
-            valor_destino = leerMemoria32(memoria, registros[MAR] & 0xFFFF, ver, (op1 >> 5) & 0x7);
+        if (tabla[(registros[op2 & 0x1F]) >> 16][0] != -1){
+            cargarLAR(op1, registros, tabla);
+            registros[MAR] = (( (op1 >> 5) & 0x7) << 16) | (tabla[registros[LAR] >> 16][0] + (registros[LAR] & 0xFFFF));
+            if (validoDirFisica(op1, registros, tabla)){
+                valor_destino = leerMemoria32(memoria, registros[MAR] & 0xFFFF, ver, (op1 >> 5) & 0x7);
 
-            // Conserva la parte alta (0xFFFF0000) e inserta la fuente en la parte baja
-            valor_destino = (valor_destino & 0xFFFF0000) | (valor_fuente & 0xFFFF);
+                // Conserva la parte alta (0xFFFF0000) e inserta la fuente en la parte baja
+                valor_destino = (valor_destino & 0xFFFF0000) | (valor_fuente & 0xFFFF);
 
-            escribirMemoria32(memoria, registros[MAR] & 0xFFFF, valor_destino, ver, (op1 >> 5) & 0x7);
-        }
-        else{
-            printf("FALLO DE SEGMENTO\n");
+                escribirMemoria32(memoria, registros[MAR] & 0xFFFF, valor_destino, ver, (op1 >> 5) & 0x7);
+            }
+            else{
+                printf("FALLO DE SEGMENTO\n");
+                registros[IP] = -1;
+                return;
+            }
+        }else{
+            printf("FALLO DE SEGMENTO");
             registros[IP] = -1;
             return;
         }
@@ -2058,13 +1935,19 @@ void LDH(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGIST
 
     // 1. Obtener fuente (op2)
     if (op2 >> 24 == 3){
-        cargarLAR(op2, registros, tabla);
-        registros[MAR] = (( (op2 >> 5) & 0x7) << 16) | (tabla[registros[LAR] >> 16][0] + (registros[LAR] & 0xFFFF));
-        if (validoDirFisica(op2, registros, tabla)){
-            valor_fuente = leerMemoria32(memoria, registros[MAR] & 0xFFFF, ver, (op2 >> 5) & 0x7);
-        }
-        else{
-            printf("FALLO DE SEGMENTO\n");
+        if (tabla[(registros[op2 & 0x1F]) >> 16][0] != -1){
+            cargarLAR(op2, registros, tabla);
+            registros[MAR] = (( (op2 >> 5) & 0x7) << 16) | (tabla[registros[LAR] >> 16][0] + (registros[LAR] & 0xFFFF));
+            if (validoDirFisica(op2, registros, tabla)){
+                valor_fuente = leerMemoria32(memoria, registros[MAR] & 0xFFFF, ver, (op2 >> 5) & 0x7);
+            }
+            else{
+                printf("FALLO DE SEGMENTO\n");
+                registros[IP] = -1;
+                return;
+            }
+        }else{
+            printf("FALLO DE SEGMENTO");
             registros[IP] = -1;
             return;
         }
@@ -2073,23 +1956,29 @@ void LDH(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGIST
         valor_fuente = leerRegistro(registros, op2 & 0x7F, ver);
     }
     else{
-        valor_fuente = (int) (short int)op2 & 0xFFFFFF;
+        valor_fuente = (int) (short int)(op2 & 0xFFFFFF);
     }
 
     // 2. Modificar destino (op1)
     if (op1 >> 24 == 3){
-        cargarLAR(op1, registros, tabla);
-        registros[MAR] = (( (op1 >> 5) & 0x7) << 16) | (tabla[registros[LAR] >> 16][0] + (registros[LAR] & 0xFFFF));
-        if (validoDirFisica(op1, registros, tabla)){
-            valor_destino = leerMemoria32(memoria, registros[MAR] & 0xFFFF, ver, (op1 >> 5) & 0x7);
+        if (tabla[(registros[op2 & 0x1F]) >> 16][0] != -1){
+            cargarLAR(op1, registros, tabla);
+            registros[MAR] = (( (op1 >> 5) & 0x7) << 16) | (tabla[registros[LAR] >> 16][0] + (registros[LAR] & 0xFFFF));
+            if (validoDirFisica(op1, registros, tabla)){
+                valor_destino = leerMemoria32(memoria, registros[MAR] & 0xFFFF, ver, (op1 >> 5) & 0x7);
 
-            // Conserva la parte baja (0x0000FFFF) e inserta la fuente en la parte alta
-            valor_destino = (valor_destino & 0x0000FFFF) | ((valor_fuente & 0xFFFF) << 16);
+                // Conserva la parte baja (0x0000FFFF) e inserta la fuente en la parte alta
+                valor_destino = (valor_destino & 0x0000FFFF) | ((valor_fuente & 0xFFFF) << 16);
 
-            escribirMemoria32(memoria, registros[MAR] & 0xFFFF, valor_destino, ver, (op1 >> 5) & 0x7);
-        }
-        else{
-            printf("FALLO DE SEGMENTO\n");
+                escribirMemoria32(memoria, registros[MAR] & 0xFFFF, valor_destino, ver, (op1 >> 5) & 0x7);
+            }
+            else{
+                printf("FALLO DE SEGMENTO\n");
+                registros[IP] = -1;
+                return;
+            }
+        }else{
+            printf("FALLO DE SEGMENTO");
             registros[IP] = -1;
             return;
         }
@@ -2115,7 +2004,7 @@ void RND(int op1, int op2, int flag, char memoria[MEMORIA], int registros[REGIST
                 if (op2 >> 24 == 3){ // segundo op de memoria
                     int dirOpA = registros[MAR] & 0xFFFF;
 
-                    if (tabla[(registros[op1 & 0x1F]) >> 16][0] != -1){ // pregunto si el codigo de segmento es valido
+                    if (tabla[(registros[op2 & 0x1F]) >> 16][0] != -1){ // pregunto si el codigo de segmento es valido
                         cargarLAR(op2, registros, tabla); // guardo la dir logica
                         // en la parte del MAR cuantos bytes:
                         registros[MAR] = ( (op2 >> 5) & 0x7) << 16; // creo q son 4 bytes porq leemos numeros(?)

@@ -212,7 +212,8 @@ void main(int argc, char *argv[]) {
     }
 
     // 3. Declaración de memoria de TAMAÑO VARIABLE según m=M
-    char memoria[tam_memoria_kib * 1024]; 
+    // Reemplaza: char memoria[tam_memoria_kib * 1024];
+    char *memoria = (char *)calloc(tam_memoria_kib * 1024, 1);
     short int tabla[8][2]; 
     int registros[REGISTROS] = {0}; 
     char* nomRegistro[32] = {"IP", "OPC", "OP1","OP2", "LAR", "MAR", "MBR", "SP", "BP", "nada", "EAX", "EBX", "ECX", "EDX", "EEX", "EFX", "AC", "CC", "nada", "nada", "nada", "nada", "nada", "nada", "nada", "nada", "CS", "DS", "ES", "SS", "KS", "PS"};
@@ -360,6 +361,8 @@ void main(int argc, char *argv[]) {
             if(fread(&verVmi, 1, 1, archvmi)==1){
                 fread(&tamMemoria, sizeof(tamMemoria), 1, archvmi);
                 tamMemoria = ntohs(tamMemoria);
+                char *nueva_mem = (char *)realloc(memoria, tamMemoria * 1024);
+                if (nueva_mem != NULL) memoria = nueva_mem;
                 //tamanioMemoriaEnKiB = tamMemoria;
                 int i;
                 //cargo los registros
